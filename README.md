@@ -42,6 +42,19 @@ Codex / Cline / curl  →  http://127.0.0.1:9000  →  https://api.deepseek.com
   `time_series`（按小时的成功率/成本序列）、`recent`、`spend_today_usd`。
 - `GET /health` 增加**上游连通性探测**（`upstream_reachable` / `upstream_status` / `upstream_latency_ms`），而不再只查 key。
 
+### V3 · 多模型复杂度路由（请求模型为 `auto` 时启用）
+
+- 两层模型池（仅 Ollama Cloud，额度不足时降级 DeepSeek 直连）：
+  - 低档层（整理、编程等有明确验收标准）：`deepseek-v4.1-flash`
+  - 高档层（复杂、创造性）：`glm-5.4`（更复杂）/ `glm-5.3`（次复杂）；`kimi-k3` 可经 `GATEWAY_AUTO_MODELS` 备选
+  - 硬排除：`kimi-k3.1-pro`（永不路由）
+- 会话粘性 + 层间滞后带：同会话只升不降，防阈值抖动损伤前缀缓存；`GATEWAY_ALLOW_DOWNGRADE=true` 才允许确认性降档。
+- 额度降级链：Ollama Cloud 返回 401/402/403/429 → 自动切换 `deepseek-direct` 并记录 `fallback:deepseek-direct`。
+- `POST /v1/route/preview`：返回将使用的模型/层/档位/原因（不写会话粘性，供客户端会话提示）。
+- 响应头新增 `X-Gateway-Model`（实际路由模型）；`X-Gateway-Upstream-Model` 保留。
+- 环境变量：`OLLAMA_API_KEY`、`OLLAMA_BASE_URL`（默认 `https://ollama.com/v1`）、`GATEWAY_AUTO_MODELS`（JSON 覆盖默认池）、`GATEWAY_FALLBACK_MODEL`、`GATEWAY_ALLOW_DOWNGRADE`。
+- 计划文档：[`docs/plans/v3-complexity-routing.md`](docs/plans/v3-complexity-routing.md)。
+
 ### V2 · 智能路由 + 预算
 - 路由从「关键词规则」升级为**多信号打分**（输入长度、工具数量、消息轮次、任务类型关键词、历史失败反馈），
   输出档位与可审计的 `routed_reason`（如 `len:x l;tools:3;kw:complex`）。

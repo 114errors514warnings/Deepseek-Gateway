@@ -1,0 +1,12 @@
+{"id":"T01","input":"list files in src","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T02","input":"search files for parser","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T03","input":"read file README and summarize","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T04","input":"translate this text to english","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T05","input":"rename variable foo to bar","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T06","input":"hello there","expected_tier":"low","expected_model":"deepseek-v4.1-flash"}
+{"id":"T07","input":"分析这个项目的整体架构","expected_tier":"high","expected_model":"glm-5.3"}
+{"id":"T08","input":"root cause 分析这个线上故障","expected_tier":"high","expected_model":"glm-5.3"}
+{"id":"T09","input":"做一个跨模块重构的方案设计","expected_tier":"high","expected_model":"glm-5.3"}
+{"id":"T10","input":"分析这个项目的整体架构","tools":[{"type":"function"},{"type":"function"}],"expected_tier":"high","expected_model":"glm-5.4"}
+{"id":"T11","input":"性能优化与架构设计","tools":[{"type":"function"},{"type":"function"},{"type":"function"}],"expected_tier":"high","expected_model":"glm-5.4"}
+{"id":"T12","input":"migration design doc 复杂方案设计","tools":[{"type":"function"},{"type":"function"},{"type":"function"}],"expected_tier":"high","expected_model":"glm-5.4"}

@@ -41,7 +41,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("GATEWAY_DEFAULT_MODEL", "deepseek-flash")
     for name in ("GATEWAY_PROVIDERS", "GATEWAY_DEFAULT_PROVIDER", "GATEWAY_DAILY_BUDGET_USD",
                  "GATEWAY_SESSION_BUDGET_USD", "GATEWAY_BUDGET_ACTION", "GATEWAY_ESCALATE_ON_FAILURE",
-                 "GATEWAY_FAILURE_WINDOW"):
+                 "GATEWAY_FAILURE_WINDOW", "OLLAMA_API_KEY", "OLLAMA_BASE_URL", "GATEWAY_FALLBACK_MODEL",
+                 "GATEWAY_ALLOW_DOWNGRADE", "GATEWAY_AUTO_MODELS"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path
 

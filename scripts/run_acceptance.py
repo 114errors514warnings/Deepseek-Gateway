@@ -20,14 +20,16 @@ sys.path.insert(0, str(ROOT))
 from llm_gateway.evaluation import (  # noqa: E402
     USAGE_SAMPLES, evaluate_cost_ab, load_workload, metering_completeness,
 )
-from llm_gateway.routing import selected_route  # noqa: E402
+from llm_gateway.routing import plan_auto_route, selected_route  # noqa: E402
 from llm_gateway.settings import load_settings  # noqa: E402
 
 CASES_PATH = ROOT / "eval" / "routing_cases.jsonl"
+TIER_CASES_PATH = ROOT / "eval" / "tier_cases.jsonl"
 BASELINE_PATH = ROOT / "baselines" / "routing_accuracy.json"
 REPORT_DIR = ROOT / "reports"
 
 ROUTING_ACCURACY_GATE = 0.85
+TIER_ACCURACY_GATE = 0.85
 ROUTING_ACCURACY_TOLERANCE = 0.02
 COST_SAVING_GATE = 0.15
 FALSE_ROUTE_GATE = 0.02
@@ -53,6 +55,22 @@ def evaluate_routing() -> dict:
         })
     accuracy = hits / len(cases) if cases else 0.0
     return {"accuracy": accuracy, "hits": hits, "total": len(cases), "per_case": per_case}
+
+
+def evaluate_tiers() -> dict:
+    if not TIER_CASES_PATH.exists():
+        return {"accuracy": 0.0, "hits": 0, "total": 0, "misses": ["missing tier_cases.jsonl"]}
+    cases = [json.loads(line) for line in TIER_CASES_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+    hits = 0
+    misses = []
+    for case in cases:
+        payload = {k: v for k, v in case.items() if k in ("input", "messages", "tools")}
+        decision = plan_auto_route(payload)
+        ok = decision.tier == case["expected_tier"] and decision.model == case["expected_model"]
+        hits += int(ok)
+        if not ok:
+            misses.append(f"{case['id']}:{decision.tier}/{decision.model}")
+    return {"accuracy": hits / len(cases) if cases else 0.0, "hits": hits, "total": len(cases), "misses": misses}
 
 
 def compare_with_baseline(accuracy: float) -> tuple[str, str]:
@@ -88,6 +106,14 @@ def build_report() -> tuple[dict, int]:
         "value": round(routing["accuracy"], 4), "target": f">= {ROUTING_ACCURACY_GATE}",
         "status": "PASS" if routing["accuracy"] >= ROUTING_ACCURACY_GATE else "FAIL",
         "detail": f"{routing['hits']}/{routing['total']} 命中",
+    })
+
+    tiers = evaluate_tiers()
+    gates.append({
+        "layer": "L2", "id": "auto_tier_routing", "desc": "V3 两层模型路由（层+模型）准确率",
+        "value": round(tiers["accuracy"], 4), "target": f">= {TIER_ACCURACY_GATE}",
+        "status": "PASS" if tiers["accuracy"] >= TIER_ACCURACY_GATE else "FAIL",
+        "detail": f"{tiers['hits']}/{tiers['total']} 命中；misses={tiers['misses']}",
     })
 
     baseline_status, baseline_detail = compare_with_baseline(routing["accuracy"])

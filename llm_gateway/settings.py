@@ -40,10 +40,16 @@ class Settings:
     failure_window: int = 20
     health_probe_timeout: float = 2.0
     cors_allow_all: bool = False
+    # --- V3: 多模型复杂度路由 ---
+    ollama_api_key: str = ""
+    ollama_base_url: str = "https://ollama.com/v1"
+    fallback_model: str = ""
+    allow_downgrade: bool = False
+    auto_models_json: str = ""
     extra: dict = field(default_factory=dict)
 
     def providers(self) -> dict:
-        """解析 GATEWAY_PROVIDERS 配置（JSON），叠加内置 deepseek。"""
+        """解析 GATEWAY_PROVIDERS 配置（JSON），叠加内置 deepseek / deepseek-direct / ollama-cloud。"""
         out = {
             "deepseek": {
                 "base_url": self.deepseek_base_url,
@@ -51,8 +57,23 @@ class Settings:
                 "default_model": self.default_model,
                 "responses_path": "/responses",
                 "chat_path": "/chat/completions",
-            }
+            },
+            "deepseek-direct": {
+                "base_url": self.deepseek_base_url,
+                "api_key": self.deepseek_api_key,
+                "default_model": self.fallback_model or self.default_model,
+                "responses_path": "/responses",
+                "chat_path": "/chat/completions",
+            },
         }
+        if self.ollama_api_key:
+            out["ollama-cloud"] = {
+                "base_url": self.ollama_base_url.rstrip("/"),
+                "api_key": self.ollama_api_key,
+                "default_model": "deepseek-v4.1-flash",
+                "responses_path": "/responses",
+                "chat_path": "/chat/completions",
+            }
         if self.providers_json.strip():
             try:
                 extra = json.loads(self.providers_json)
@@ -70,6 +91,26 @@ class Settings:
                         "chat_path": str(cfg.get("chat_path", "/chat/completions")),
                     }
         return out
+
+    def auto_models(self) -> dict:
+        """V3 两层模型池配置；模型名是 Ollama Cloud 的上游模型名。"""
+        defaults: dict = {
+            "low": "deepseek-v4.1-flash",
+            "high_mid": "glm-5.3",
+            "high_top": "glm-5.4",
+            "excluded": ["kimi-k3.1-pro"],
+            "high_enter": 2.0,
+            "high_exit": 0.0,
+            "high_top_score": 3.0,
+        }
+        if self.auto_models_json.strip():
+            try:
+                override = json.loads(self.auto_models_json)
+            except json.JSONDecodeError:
+                override = {}
+            if isinstance(override, dict):
+                defaults.update(override)
+        return defaults
 
 
 def load_settings() -> Settings:
@@ -91,4 +132,9 @@ def load_settings() -> Settings:
         failure_window=_as_int("GATEWAY_FAILURE_WINDOW", 20),
         health_probe_timeout=_as_float("GATEWAY_HEALTH_PROBE_TIMEOUT", 2.0),
         cors_allow_all=_as_bool("GATEWAY_CORS_ALLOW_ALL", False),
+        ollama_api_key=os.getenv("OLLAMA_API_KEY", ""),
+        ollama_base_url=(os.getenv("OLLAMA_BASE_URL", "https://ollama.com/v1").strip() or "https://ollama.com/v1"),
+        fallback_model=os.getenv("GATEWAY_FALLBACK_MODEL", ""),
+        allow_downgrade=_as_bool("GATEWAY_ALLOW_DOWNGRADE", False),
+        auto_models_json=os.getenv("GATEWAY_AUTO_MODELS", ""),
     )

@@ -39,9 +39,14 @@ class RouteDecision:
     reason: str
     score: float
     signals: dict[str, Any] = field(default_factory=dict)
+    tier: str = ""
+    model: str = ""
 
     def as_dict(self) -> dict[str, Any]:
-        return {"effort": self.effort, "reason": self.reason, "score": round(self.score, 3), "signals": self.signals}
+        return {
+            "effort": self.effort, "reason": self.reason, "score": round(self.score, 3),
+            "signals": self.signals, "tier": self.tier, "model": self.model,
+        }
 
 
 def _text_from_input(value: Any) -> str:
@@ -191,3 +196,114 @@ def prepare_chat_payload(payload: dict[str, Any], default_model: str, effort: st
     upstream["model"] = upstream.get("model") or default_model
     upstream["reasoning_effort"] = effort
     return upstream
+
+
+# ---------------- V3: 两层模型路由 ----------------
+
+HIGH_TIER_ENTER = 2.0
+HIGH_TIER_EXIT = 0.0
+HIGH_TOP_SCORE = 3.0
+EXCLUDED_MODELS = frozenset({"kimi-k3.1-pro", "ollama-cloud/kimi-k3.1-pro"})
+
+DEFAULT_AUTO_MODELS: dict[str, Any] = {
+    "low": "deepseek-v4.1-flash",
+    "high_mid": "glm-5.3",
+    "high_top": "glm-5.4",
+    "excluded": ["kimi-k3.1-pro"],
+    "high_enter": HIGH_TIER_ENTER,
+    "high_exit": HIGH_TIER_EXIT,
+    "high_top_score": HIGH_TOP_SCORE,
+}
+
+
+def build_auto_models(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    models = dict(DEFAULT_AUTO_MODELS)
+    models["excluded"] = list(DEFAULT_AUTO_MODELS["excluded"])
+    if isinstance(overrides, dict):
+        for key, value in overrides.items():
+            if key == "excluded" and isinstance(value, list):
+                models["excluded"] = [str(item) for item in value]
+            else:
+                models[key] = value
+    # kimi-k3.1-pro 永久排除：无论配置如何都不允许进入路由池
+    excluded = set(models.get("excluded") or []) | set(EXCLUDED_MODELS)
+    models["excluded"] = sorted(excluded)
+    return models
+
+
+def _pick_allowed_model(candidate: str, models: dict[str, Any]) -> str:
+    excluded = set(models.get("excluded") or [])
+    if candidate not in excluded:
+        return candidate
+    for key in ("high_mid", "low", "high_top"):
+        option = str(models.get(key) or "")
+        if option and option not in excluded:
+            return option
+    return "glm-5.3"
+
+
+def _tier_for_score(score: float, previous_tier: str | None, allow_downgrade: bool,
+                    models: dict[str, Any]) -> tuple[str, bool]:
+    """带滞后带的层选择。返回 (tier, downgraded)。"""
+    high_enter = float(models.get("high_enter", HIGH_TIER_ENTER))
+    high_exit = float(models.get("high_exit", HIGH_TIER_EXIT))
+    if previous_tier == "high":
+        if score > high_exit:
+            return "high", False
+        if not allow_downgrade:
+            return "high", False
+        return "low", True
+    if score >= high_enter:
+        return "high", False
+    return "low", False
+
+
+def plan_auto_route(payload: dict[str, Any], previous_tier: str | None = None,
+                    failure_boost: bool = False, auto_models: dict[str, Any] | None = None,
+                    allow_downgrade: bool = False) -> RouteDecision:
+    """V3 两层路由：复杂度打分 → 层（滞后带）→ 层内模型 + effort。"""
+    models = build_auto_models(auto_models)
+    signals = collect_signals(payload)
+    score, reasons = score_signals(signals)
+    tier, downgraded = _tier_for_score(score, previous_tier, allow_downgrade, models)
+    if downgraded:
+        reasons.append("sticky:downgrade")
+    effort = _effort_from_score(score)
+    if failure_boost:
+        if effort != "max":
+            idx = EFFORT_LEVELS.index(effort) if effort in EFFORT_LEVELS else EFFORT_LEVELS.index("high")
+            effort = EFFORT_LEVELS[min(idx + 1, len(EFFORT_LEVELS) - 1)]
+        if tier != "high":
+            tier = "high"
+            score = max(score, float(models.get("high_enter", HIGH_TIER_ENTER)))
+            reasons.append("boost:tier")
+        reasons.append("boost:feedback")
+    if tier == "low":
+        candidate = str(models.get("low", "deepseek-v4.1-flash"))
+    else:
+        top_score = float(models.get("high_top_score", HIGH_TOP_SCORE))
+        candidate = str(models.get("high_top" if score >= top_score else "high_mid",
+                                  "glm-5.4" if score >= top_score else "glm-5.3"))
+    model = _pick_allowed_model(candidate, models)
+    if model != candidate:
+        reasons.append(f"excluded:{candidate}")
+    reasons.append(f"tier:{tier}")
+    reasons.append(f"model:{model}")
+    return RouteDecision(
+        effort=effort,
+        reason=";".join(reasons) or "default:high",
+        score=score,
+        signals=signals,
+        tier=tier,
+        model=model,
+    )
+
+
+def route_preview(payload: dict[str, Any], previous_tier: str | None = None,
+                  failure_boost: bool = False, auto_models: dict[str, Any] | None = None,
+                  allow_downgrade: bool = False) -> dict[str, Any]:
+    """供 /v1/route/preview 与会话提示使用：返回可审计的模型决策（不写会话粘性）。"""
+    return plan_auto_route(
+        payload, previous_tier=previous_tier, failure_boost=failure_boost,
+        auto_models=auto_models, allow_downgrade=allow_downgrade,
+    ).as_dict()

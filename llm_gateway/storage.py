@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS llm_feedback (
 CREATE INDEX IF NOT EXISTS idx_llm_feedback_timestamp ON llm_feedback(timestamp);
 """
 
+# V3 会话粘性：session_id -> 上次路由模型/层（防抖动，不跨会话共享）
+SCHEMA_V3_SESSION = """
+CREATE TABLE IF NOT EXISTS llm_session_models (
+    session_id TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    tier TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
 # V1 老库升级到 V2 需要补齐的列
 _MIGRATIONS: dict[str, str] = {
     "routed_reason": "TEXT",
@@ -66,6 +76,7 @@ class UsageStore:
         with self._connect() as connection:
             connection.executescript(SCHEMA)
             connection.executescript(SCHEMA_V2_FEEDBACK)
+            connection.executescript(SCHEMA_V3_SESSION)
             self._migrate(connection)
 
     def _connect(self) -> sqlite3.Connection:
@@ -94,6 +105,26 @@ class UsageStore:
             connection.execute(
                 f"INSERT INTO llm_feedback ({', '.join(columns)}) VALUES ({placeholders})",
                 tuple(row[column] for column in columns),
+            )
+
+    # ---------- V3 会话粘性 ----------
+    def get_session_model(self, session_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT session_id, model, tier FROM llm_session_models WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def set_session_model(self, session_id: str, model: str, tier: str = "") -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO llm_session_models (session_id, model, tier, updated_at) "
+                "VALUES (?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(session_id) DO UPDATE SET model = excluded.model, "
+                "tier = excluded.tier, updated_at = CURRENT_TIMESTAMP",
+                (session_id, model, tier),
             )
 
     # ---------- 预算 ----------
